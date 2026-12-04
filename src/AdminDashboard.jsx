@@ -21,6 +21,7 @@ import {
   FileSpreadsheet,
   FileText,
   GraduationCap,
+  History,
   Plus,
   RefreshCw,
   Search,
@@ -63,6 +64,12 @@ export default function AdminDashboard({
     useState(false);
 
   const [selectedStudent, setSelectedStudent] =
+    useState(null);
+
+  const [historyStudent, setHistoryStudent] =
+    useState(null);
+
+  const [deletingPaymentId, setDeletingPaymentId] =
     useState(null);
 
   const [transactionAmount, setTransactionAmount] =
@@ -429,6 +436,114 @@ export default function AdminDashboard({
   }
 
   // =====================================================
+  // STUDENT TRANSACTIONS (VIEW / DELETE)
+  // =====================================================
+
+  const historyTransactions =
+    useMemo(() => {
+      if (!historyStudent) return [];
+
+      return payments
+        .filter(
+          (payment) =>
+            payment.studentId ===
+            historyStudent.id
+        )
+        .sort(
+          (a, b) =>
+            getPaymentTime(b) -
+            getPaymentTime(a)
+        );
+    }, [payments, historyStudent]);
+
+  const historyStudentLive =
+    useMemo(
+      () =>
+        students.find(
+          (student) =>
+            student.id ===
+            historyStudent?.id
+        ) || historyStudent,
+      [students, historyStudent]
+    );
+
+  async function handleDeleteTransaction(
+    payment
+  ) {
+    if (!payment?.id) return;
+
+    const student =
+      students.find(
+        (item) =>
+          item.id === payment.studentId
+      ) || null;
+
+    const credit =
+      payment.type !== "deduct";
+
+    const amount = Number(
+      payment.amount || 0
+    );
+
+    const confirmed =
+      window.confirm(
+        "Delete this transaction?\n\n" +
+          `${credit ? "Added" : "Deducted"}: ` +
+          `₹${amount.toLocaleString("en-IN")}\n` +
+          `${payment.reason || "Transaction"}\n\n` +
+          (student
+            ? `The balance of ${student.name} will be corrected.`
+            : "The student record was not found; only the transaction will be removed.")
+      );
+
+    if (!confirmed) return;
+
+    try {
+      setDeletingPaymentId(payment.id);
+
+      if (student) {
+        const oldBalance = Number(
+          student.balance || 0
+        );
+
+        await updateDoc(
+          doc(
+            db,
+            "students",
+            student.id
+          ),
+          {
+            balance: credit
+              ? oldBalance - amount
+              : oldBalance + amount,
+          }
+        );
+      }
+
+      await deleteDoc(
+        doc(
+          db,
+          "payments",
+          payment.id
+        )
+      );
+
+      await loadPayments();
+    } catch (error) {
+      console.error(
+        "Transaction delete error:",
+        error
+      );
+
+      alert(
+        "Unable to delete transaction."
+      );
+    } finally {
+      setDeletingPaymentId(null);
+    }
+  }
+
+  // =====================================================
   // DETAILED EXCEL
   // =====================================================
 
@@ -650,6 +765,11 @@ export default function AdminDashboard({
                   student={student}
                   onTransaction={() =>
                     setSelectedStudent(
+                      student
+                    )
+                  }
+                  onHistory={() =>
+                    setHistoryStudent(
                       student
                     )
                   }
@@ -917,6 +1037,140 @@ export default function AdminDashboard({
           </Modal>
         )}
 
+        {/* TRANSACTIONS HISTORY MODAL */}
+
+        {historyStudent && (
+          <Modal
+            title="Transactions"
+            icon={<History size={20} />}
+            onClose={() =>
+              setHistoryStudent(null)
+            }
+          >
+
+            <div className="transaction-student">
+
+              <div className="student-mini-avatar">
+                {String(
+                  historyStudentLive?.name ||
+                    "S"
+                )
+                  .charAt(0)
+                  .toUpperCase()}
+              </div>
+
+              <div>
+                <strong>
+                  {historyStudentLive?.name}
+                </strong>
+
+                <span>
+                  {historyStudentLive?.adNo}
+                  {" "}·{" "}
+                  {historyStudentLive?.className}
+                </span>
+              </div>
+
+              <div className="transaction-current">
+                {Number(
+                  historyStudentLive?.balance ||
+                    0
+                ).toLocaleString(
+                  "en-IN"
+                )}
+              </div>
+
+            </div>
+
+            {historyTransactions.length === 0 ? (
+              <div className="transaction-empty">
+                No transactions recorded yet.
+              </div>
+            ) : (
+              <div className="transaction-history">
+                {historyTransactions.map(
+                  (payment) => {
+                    const credit =
+                      payment.type !== "deduct";
+
+                    const deleting =
+                      deletingPaymentId ===
+                      payment.id;
+
+                    return (
+                      <div
+                        className="history-row"
+                        key={payment.id}
+                      >
+
+                        <div
+                          className={`history-mark ${
+                            credit
+                              ? "credit"
+                              : "debit"
+                          }`}
+                        >
+                          {credit ? "+" : "−"}
+                        </div>
+
+                        <div className="history-info">
+                          <strong>
+                            {payment.reason ||
+                              "Transaction"}
+                          </strong>
+
+                          <span>
+                            {formatTransactionTime(
+                              payment
+                            )}
+                          </span>
+                        </div>
+
+                        <div
+                          className={`history-value ${
+                            credit
+                              ? "credit"
+                              : "debit"
+                          }`}
+                        >
+                          {credit ? "+" : "−"}
+                          {Number(
+                            payment.amount || 0
+                          ).toLocaleString(
+                            "en-IN"
+                          )}
+                        </div>
+
+                        <button
+                          className="history-delete"
+                          onClick={() =>
+                            handleDeleteTransaction(
+                              payment
+                            )
+                          }
+                          disabled={deleting}
+                          title="Delete transaction"
+                        >
+                          {deleting ? (
+                            <RefreshCw
+                              size={14}
+                              className="spin"
+                            />
+                          ) : (
+                            <Trash2 size={15} />
+                          )}
+                        </button>
+
+                      </div>
+                    );
+                  }
+                )}
+              </div>
+            )}
+
+          </Modal>
+        )}
+
       </div>
 
       <style>
@@ -933,6 +1187,7 @@ export default function AdminDashboard({
 function StudentAdminCard({
   student,
   onTransaction,
+  onHistory,
   onDelete,
 }) {
   return (
@@ -988,6 +1243,14 @@ function StudentAdminCard({
         >
           <Wallet size={16} />
           Transaction
+        </button>
+
+        <button
+          className="icon-history"
+          onClick={onHistory}
+          title="View transactions"
+        >
+          <History size={17} />
         </button>
 
         <button
@@ -1505,6 +1768,29 @@ function getPaymentTime(
 }
 
 // =====================================================
+// TRANSACTION DATE / TIME
+// =====================================================
+
+function formatTransactionTime(
+  payment
+) {
+  const time = getPaymentTime(payment);
+
+  if (!time) return "No date";
+
+  return new Date(time).toLocaleString(
+    "en-IN",
+    {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    }
+  );
+}
+
+// =====================================================
 // ADMIN / DOWNLOAD STYLES
 // =====================================================
 
@@ -1810,6 +2096,18 @@ const adminStyles = `
   cursor: pointer;
 }
 
+.icon-history {
+  width: 37px;
+  height: 37px;
+  border: 1px solid #d7e6e4;
+  background: #f4faf9;
+  color: #08776e;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
 .icon-delete {
   width: 37px;
   height: 37px;
@@ -1820,6 +2118,114 @@ const adminStyles = `
   display: grid;
   place-items: center;
   cursor: pointer;
+}
+
+/* TRANSACTION HISTORY */
+
+.transaction-empty {
+  border: 1px dashed #d7e3e5;
+  border-radius: 12px;
+  padding: 22px;
+  text-align: center;
+  color: #8a999f;
+  font-size: 12px;
+}
+
+.transaction-history {
+  display: flex;
+  flex-direction: column;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.history-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 0;
+  border-bottom: 1px solid #edf1f2;
+}
+
+.history-row:last-child {
+  border-bottom: 0;
+}
+
+.history-mark {
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  font-weight: 800;
+  font-size: 14px;
+}
+
+.history-mark.credit {
+  color: #08776e;
+  background: #eaf8f4;
+}
+
+.history-mark.debit {
+  color: #b25454;
+  background: #fff2f2;
+}
+
+.history-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.history-info strong {
+  display: block;
+  color: #274149;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.history-info span {
+  display: block;
+  margin-top: 2px;
+  color: #8c999e;
+  font-size: 10px;
+}
+
+.history-value {
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.history-value.credit {
+  color: #08776e;
+}
+
+.history-value.debit {
+  color: #b25454;
+}
+
+.history-delete {
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border: 1px solid #f0dddd;
+  background: #fff8f8;
+  color: #bd5656;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.history-delete:hover {
+  background: #fdeeee;
+}
+
+.history-delete:disabled {
+  opacity: .55;
+  cursor: not-allowed;
 }
 
 /* EMPTY */
